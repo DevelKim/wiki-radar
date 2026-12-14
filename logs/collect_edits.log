@@ -1,0 +1,37 @@
+2026-12-11 15:03:33 INFO 해시 키를 새로 만들었습니다: .state\hash_key (git에 올리지 마세요)
+2026-12-11 15:03:33 INFO 수집 시작 url=https://stream.wikimedia.org/v2/stream/recentchange wiki=kowiki duration=120.0 max_events=0 resume_from=없음(현재 시점부터)
+2026-12-11 15:04:33 INFO 진행 received=2328 saved=1 failed=0 skipped=2327 reconnects=0 elapsed=60.0s saved_per_min=1.0
+2026-12-11 15:05:33 INFO 수집 종료 received=5540 saved=4 failed=0 skipped=5536 reconnects=0 elapsed=120.0s saved_per_min=2.0
+2026-12-11 16:48:29 INFO 수집 시작 url=https://stream.wikimedia.org/v2/stream/recentchange wiki=kowiki duration=600.0 max_events=0 resume_from=있음
+2026-12-11 16:49:29 INFO 진행 received=185898 saved=583 failed=0 skipped=185315 reconnects=0 elapsed=60.0s saved_per_min=583.0
+2026-12-11 16:50:29 INFO 진행 received=215282 saved=738 failed=0 skipped=214544 reconnects=0 elapsed=120.1s saved_per_min=368.8
+2026-12-11 16:51:29 INFO 진행 received=217506 saved=755 failed=0 skipped=216751 reconnects=0 elapsed=180.1s saved_per_min=251.6
+2026-12-11 16:52:30 INFO 진행 received=219419 saved=771 failed=0 skipped=218648 reconnects=0 elapsed=240.2s saved_per_min=192.6
+2026-12-11 16:53:30 INFO 진행 received=221430 saved=782 failed=0 skipped=220648 reconnects=0 elapsed=300.2s saved_per_min=156.3
+2026-12-11 16:54:30 INFO 진행 received=223478 saved=790 failed=0 skipped=222688 reconnects=0 elapsed=360.2s saved_per_min=131.6
+2026-12-11 16:55:30 INFO 진행 received=225346 saved=803 failed=0 skipped=224543 reconnects=0 elapsed=420.2s saved_per_min=114.7
+2026-12-11 16:56:30 INFO 진행 received=226921 saved=829 failed=0 skipped=226092 reconnects=0 elapsed=480.3s saved_per_min=103.6
+2026-12-11 16:57:30 INFO 진행 received=228651 saved=848 failed=0 skipped=227803 reconnects=0 elapsed=540.4s saved_per_min=94.2
+2026-12-11 16:58:29 INFO 수집 종료 received=230560 saved=863 failed=0 skipped=229697 reconnects=0 elapsed=600.0s saved_per_min=86.3
+2026-12-14 14:04:34 INFO 수집 시작 url=https://stream.wikimedia.org/v2/stream/recentchange wiki=kowiki duration=3600.0 max_events=0 resume_from=있음
+2026-12-14 14:09:34 INFO 진행 received=1167520 saved=3510 failed=0 skipped=1164010 reconnects=0 elapsed=300.0s saved_per_min=702.0
+2026-12-14 14:11:48 WARNING 스트림이 끝났습니다. 재연결합니다.
+2026-12-14 14:14:34 INFO 진행 received=2286595 saved=4176 failed=0 skipped=2282419 reconnects=1 elapsed=600.0s saved_per_min=417.6
+2026-12-14 14:19:34 INFO 진행 received=3328038 saved=8843 failed=0 skipped=3319195 reconnects=1 elapsed=900.0s saved_per_min=589.5
+2026-12-14 14:20:09 INFO 수집 종료 received=3461224 saved=9089 failed=0 skipped=3452135 reconnects=1 elapsed=935.6s saved_per_min=582.9
+2026-12-14 14:26:28 INFO 수집 시작 url=https://stream.wikimedia.org/v2/stream/recentchange wiki=kowiki duration=3600.0 max_events=0 resume_from=없음(현재 시점부터)
+2026-12-14 14:31:28 INFO 진행 received=10091 saved=104 failed=0 skipped=9987 reconnects=0 elapsed=300.0s saved_per_min=20.8
+2026-12-14 14:36:28 INFO 진행 received=18955 saved=198 failed=0 skipped=18757 reconnects=0 elapsed=600.1s saved_per_min=19.8
+2026-12-14 14:41:28 INFO 진행 received=27867 saved=235 failed=0 skipped=27632 reconnects=0 elapsed=900.2s saved_per_min=15.7
+2026-12-14 14:41:29 WARNING 스트림이 끝났습니다. 재연결합니다.
+2026-12-14 14:46:28 INFO 진행 received=36763 saved=296 failed=0 skipped=36467 reconnects=1 elapsed=1200.2s saved_per_min=14.8
+2026-12-14 14:51:29 INFO 진행 received=45609 saved=339 failed=0 skipped=45270 reconnects=1 elapsed=1500.3s saved_per_min=13.6
+2026-12-14 14:56:29 INFO 진행 received=56696 saved=376 failed=0 skipped=56320 reconnects=1 elapsed=1800.3s saved_per_min=12.5
+2026-12-14 14:56:30 WARNING 스트림이 끝났습니다. 재연결합니다.
+2026-12-14 15:01:29 INFO 진행 received=66832 saved=434 failed=0 skipped=66398 reconnects=2 elapsed=2100.4s saved_per_min=12.4
+2026-12-14 15:06:29 INFO 진행 received=76400 saved=507 failed=0 skipped=75893 reconnects=2 elapsed=2400.5s saved_per_min=12.7
+2026-12-14 15:11:29 INFO 진행 received=87914 saved=572 failed=0 skipped=87342 reconnects=2 elapsed=2700.5s saved_per_min=12.7
+2026-12-14 15:11:31 WARNING 스트림이 끝났습니다. 재연결합니다.
+2026-12-14 15:16:29 INFO 진행 received=98117 saved=622 failed=0 skipped=97495 reconnects=3 elapsed=3000.5s saved_per_min=12.4
+2026-12-14 15:21:29 INFO 진행 received=107452 saved=701 failed=0 skipped=106751 reconnects=3 elapsed=3300.5s saved_per_min=12.7
+2026-12-14 15:26:28 INFO 수집 종료 received=116683 saved=763 failed=0 skipped=115920 reconnects=3 elapsed=3600.0s saved_per_min=12.7

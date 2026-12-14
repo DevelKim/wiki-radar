@@ -1,0 +1,10 @@
+# 수집 데이터·상태·로그는 저장소에 올리지 않음 (samples/ 만 올림)
+data_1h/
+.state/
+.state_pv/
+__pycache__/
+*.pyc
+tests/
+samples/
+tools/
+collector_bk/

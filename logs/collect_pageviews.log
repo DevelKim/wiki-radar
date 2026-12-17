@@ -1,6 +1,0 @@
-2026-12-14 16:06:38 INFO 수집 시작 base_url=https://dumps.wikimedia.org/other/pageviews every=-분 resume_from=없음
-2026-12-14 16:06:38 INFO 회차 시작 대상 2026-12-14T01:00:00Z ~ 2026-12-14T03:00:00Z (3개)
-2026-12-14 16:06:47 INFO 파일 완료 hour_start=2026-12-14T01:00:00Z file=pageviews-20261214-020000.gz lines=4067320 saved=36312 rejected=0 views=64045 size=33.9MB elapsed=9.1s
-2026-12-14 16:06:57 INFO 파일 완료 hour_start=2026-12-14T02:00:00Z file=pageviews-20261214-030000.gz lines=4036956 saved=37771 rejected=0 views=67306 size=33.7MB elapsed=9.2s
-2026-12-14 16:06:57 INFO 아직 공개 안 됨 pageviews-20261214-040000.gz → 이번 회차 종료
-2026-12-14 16:06:57 INFO 수집 종료 files_ok=2 files_skipped=0 files_failed=0 not_published=1 saved=74083 rejected=0 elapsed=19.0s

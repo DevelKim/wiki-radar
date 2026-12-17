@@ -339,7 +339,7 @@ dumps.wikimedia.org (1시간 gzip 파일, 전 세계 약 400만 줄)
     - 내용 보기: `zcat data/raw/pageviews/date=2026-12-14/hour=02.jsonl.gz | head -n 3`
 - **파티션**: `hour_start`(UTC) 기준 → 편집 데이터와 같은 `hour=HH`가 같은 1시간 구간
     - 예: 04:44 UTC 편집 이벤트(`raw/edits/.../hour=04`) ↔ 04:00~05:00 조회수(`raw/pageviews/.../hour=04`)
-- 편집 데이터와 합칠 때는 `page_key` + 시간 구간으로 연결
+- 편집 데이터와 합칠 때는 언어(`wiki` ↔ `domain_code`, 예: `kowiki` ↔ `ko`·`ko.m`) + `page_key` + 시간 구간으로 연결
 
 ---
 

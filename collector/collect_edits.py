@@ -1,14 +1,18 @@
 """
 위키백과 편집 스트림(EventStreams recentchange) 수집기
 
-- 전 세계 위키 편집 이벤트를 SSE로 받아 한국어 위키(kowiki)만 골라 저장
-- 저장 형식: JSON Lines, UTC 기준 날짜/시간 파티션
-    data/raw/edits/date=YYYY-MM-DD/hour=HH.jsonl
-- 품질 규칙을 어긴 이벤트는 data/rejected/ 에 사유와 함께 따로 저장
-- 마지막으로 저장한 이벤트 ID를 체크포인트로 남겨, 다시 실행하면 이어서 받음
+- 전 세계 위키 편집 이벤트를 SSE로 받아 한국어 위키(kowiki)만 골라 저장함
+- 저장 대상 (--sink)
+    - file (기본): JSON Lines, UTC 기준 날짜/시간 파티션 → data/raw/edits/date=YYYY-MM-DD/hour=HH.jsonl
+    - kafka: Kafka 토픽(기본 wiki.edits)으로 전송, key = "{wiki}:{page_key}"
+    - both: 파일 저장 + Kafka 전송
+- 품질 규칙을 어긴 이벤트는 data/rejected/ 에 사유와 함께 따로 저장함
+- 마지막으로 저장(전송 확인)한 이벤트 ID를 체크포인트로 남김 → 다시 실행하면 이어서 받음
+- file 모드는 표준 라이브러리만 사용 (Python 3.10 이상), kafka 모드는 confluent-kafka 필요
 
 실행 예:
     python collector/collect_edits.py --duration 300
+    python collector/collect_edits.py --duration 300 --sink both
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_URL = "https://stream.wikimedia.org/v2/stream/recentchange"
-# 위키미디어 정책상 도구를 식별할 수 있는 User-Agent가 필요합니다.
+# 위키미디어 정책상 도구를 식별할 수 있는 User-Agent 필요
 USER_AGENT = "wiki-radar-study/0.1 (personal data-pipeline study project)"
 VALID_TYPES = {"edit", "new", "log", "categorize"}
 
@@ -41,7 +45,7 @@ log = logging.getLogger("collect_edits")
 # 체크포인트 · 해시 키
 # ---------------------------------------------------------------------------
 class Checkpoint:
-    """마지막으로 저장한 SSE 이벤트 ID를 파일에 보관합니다."""
+    """마지막으로 저장한 SSE 이벤트 ID를 파일에 보관"""
 
     def __init__(self, path: Path):
         self.path = path
@@ -69,7 +73,7 @@ class Checkpoint:
 
 
 def load_hash_key(state_dir: Path) -> bytes:
-    """편집자 이름을 해시할 비밀 키. 환경 변수 우선, 없으면 state 폴더에 생성해 재사용합니다."""
+    """편집자 이름을 해시할 비밀 키. 환경 변수 우선, 없으면 state 폴더에 생성해 재사용"""
     env_key = os.environ.get("WIKI_RADAR_HASH_KEY")
     if env_key:
         return env_key.encode("utf-8")
@@ -77,7 +81,7 @@ def load_hash_key(state_dir: Path) -> bytes:
     if not key_file.exists():
         state_dir.mkdir(parents=True, exist_ok=True)
         key_file.write_text(secrets.token_hex(32), encoding="utf-8")
-        log.info("해시 키를 새로 만들었습니다: %s (git에 올리지 마세요)", key_file)
+        log.info("해시 키 새로 생성: %s (git에 올리지 말 것)", key_file)
     return key_file.read_text(encoding="utf-8").strip().encode("utf-8")
 
 
@@ -152,7 +156,7 @@ def transform(event: dict, hash_key: bytes, ingested_at: str) -> dict:
 # 저장
 # ---------------------------------------------------------------------------
 class PartitionWriter:
-    """UTC 날짜/시간 파티션 파일에 JSON Lines로 추가 기록합니다."""
+    """UTC 날짜/시간 파티션 파일에 JSON Lines로 추가 기록"""
 
     def __init__(self, base: Path):
         self.base = base
@@ -162,7 +166,7 @@ class PartitionWriter:
         return self.write_line(json.dumps(record, ensure_ascii=False), dt)
 
     def write_line(self, line: str, dt: datetime) -> Path:
-        """문자열 한 줄을 가공 없이 그대로 기록합니다. (원본 보관용)"""
+        """문자열 한 줄을 가공 없이 그대로 기록 (원본 보관용)"""
         path = self.base / f"date={dt:%Y-%m-%d}" / f"hour={dt:%H}.jsonl"
         f = self._files.get(path)
         if f is None:
@@ -188,7 +192,7 @@ class PartitionWriter:
 # SSE 읽기
 # ---------------------------------------------------------------------------
 def iter_sse(url: str, last_event_id: str | None, timeout: float):
-    """SSE 응답을 (event_id, data) 단위로 돌려줍니다."""
+    """SSE 응답을 (event_id, data) 단위로 돌려줌"""
     headers = {"User-Agent": USER_AGENT, "Accept": "text/event-stream"}
     if last_event_id:
         headers["Last-Event-ID"] = last_event_id  # 이어 받기
@@ -222,13 +226,15 @@ class Stats:
         self.saved = 0      # 저장 성공
         self.failed = 0     # 파싱/검증/저장 실패
         self.reconnects = 0
+        self.sent = None    # Kafka 전송 확인 건수 (kafka 모드에서만 값 있음)
 
     def line(self, elapsed: float) -> str:
         rate = self.saved / elapsed * 60 if elapsed > 0 else 0
         return (
             f"received={self.received} saved={self.saved} failed={self.failed} "
             f"skipped={self.skipped} reconnects={self.reconnects} "
-            f"elapsed={elapsed:.1f}s saved_per_min={rate:.1f}"
+            + (f"sent={self.sent} " if self.sent is not None else "")
+            + f"elapsed={elapsed:.1f}s saved_per_min={rate:.1f}"
         )
 
 
@@ -237,7 +243,14 @@ def run(args) -> Stats:
     state_dir = Path(args.state_dir)
     checkpoint = Checkpoint(state_dir / "edits_checkpoint.json")
     hash_key = load_hash_key(state_dir)
-    writer = PartitionWriter(out_dir / "raw" / "edits")
+    sinks: list = []
+    kafka = None
+    if args.sink in ("file", "both"):
+        sinks.append(PartitionWriter(out_dir / "raw" / "edits"))
+    if args.sink in ("kafka", "both"):
+        from kafka_sink import KafkaSink, KafkaDeliveryError  # noqa: F401 (kafka 모드에서만 필요)
+        kafka = KafkaSink(args.bootstrap, args.topic)
+        sinks.append(kafka)
     rejected = PartitionWriter(out_dir / "rejected" / "edits")
     # --keep-raw: 변환 전 원본(SSE data 문자열)을 그대로 보관. 편집자 이름 등 개인정보 포함
     landing = PartitionWriter(out_dir / "landing" / "edits") if args.keep_raw else None
@@ -246,7 +259,7 @@ def run(args) -> Stats:
     stop = {"flag": False}
 
     def _stop(signum, _frame):
-        log.info("종료 신호(%s)를 받았습니다. 저장 후 종료합니다.", signal.Signals(signum).name)
+        log.info("종료 신호(%s) 받음 → 저장 후 종료", signal.Signals(signum).name)
         stop["flag"] = True
 
     signal.signal(signal.SIGINT, _stop)
@@ -255,9 +268,10 @@ def run(args) -> Stats:
     last_id = None if args.no_resume else checkpoint.load()
     pending_id = last_id
     log.info(
-        "수집 시작 url=%s wiki=%s duration=%s max_events=%s resume_from=%s",
+        "수집 시작 url=%s wiki=%s duration=%s max_events=%s resume_from=%s sink=%s%s",
         args.url, args.wiki, args.duration, args.max_events,
-        "있음" if last_id else "없음(현재 시점부터)",
+        "있음" if last_id else "없음(현재 시점부터)", args.sink,
+        f" topic={args.topic} bootstrap={args.bootstrap}" if kafka else "",
     )
 
     started = time.monotonic()
@@ -274,11 +288,15 @@ def run(args) -> Stats:
         return False
 
     def commit():
-        # 데이터를 디스크에 쓴 다음에 체크포인트를 저장 → 체크포인트가 데이터보다 앞서지 않음
-        writer.flush()
+        # 데이터 저장(파일 디스크 반영·Kafka 전송 확인)이 끝난 뒤에 체크포인트 저장
+        # → 체크포인트가 데이터보다 앞서지 않음. Kafka 전송 실패 시 예외 → 체크포인트 저장 안 함
+        for s in sinks:
+            s.flush()
         rejected.flush()
         if landing:
             landing.flush()
+        if kafka:
+            stats.sent = kafka.delivered
         if pending_id:
             checkpoint.save(pending_id)
 
@@ -308,7 +326,9 @@ def run(args) -> Stats:
                                 landing.write_line(data, datetime.now(timezone.utc))
                             try:
                                 rec = transform(event, hash_key, ingested_at)
-                                writer.write(rec, parse_dt(rec["event_time"]))
+                                dt = parse_dt(rec["event_time"])
+                                for s in sinks:
+                                    s.write(rec, dt)
                                 stats.saved += 1
                             except ValidationError as e:
                                 stats.failed += 1
@@ -335,7 +355,7 @@ def run(args) -> Stats:
                     # 서버가 스트림을 정상 종료한 경우 → 재연결
                     if not time_up():
                         stats.reconnects += 1
-                        log.warning("스트림이 끝났습니다. 재연결합니다.")
+                        log.warning("스트림 종료됨 → 재연결")
             # http.client.HTTPException: 서버가 응답 도중 연결을 끊을 때 나는 IncompleteRead 등.
             # OSError 계열이 아니라서 따로 잡아야 함 (2026-12-14 실행 중 발생)
             except (urllib.error.URLError, TimeoutError, ConnectionError, OSError,
@@ -348,8 +368,13 @@ def run(args) -> Stats:
                 time.sleep(backoff)
                 backoff = min(backoff * 2, 60)
     finally:
-        commit()
-        writer.close()
+        try:
+            commit()
+        except Exception as e:  # Kafka 전송 실패 등 → 체크포인트 저장 안 하고 종료
+            log.error("마지막 저장 실패 (체크포인트 갱신 안 함): %s", e)
+        for s in sinks:
+            if s is not kafka:
+                s.close()
         rejected.close()
         if landing:
             landing.close()
@@ -373,6 +398,11 @@ def parse_args(argv=None):
     p.add_argument("--no-resume", action="store_true", help="체크포인트를 무시하고 현재 시점부터")
     p.add_argument("--keep-raw", action="store_true",
                    help="변환 전 원본을 data/landing/ 에 그대로 보관 (개인정보 포함, git 제외)")
+    p.add_argument("--sink", choices=["file", "kafka", "both"], default="file",
+                   help="저장 대상: file(기본) · kafka · both")
+    p.add_argument("--bootstrap", default=os.environ.get("KAFKA_BOOTSTRAP", "localhost:9092"),
+                   help="Kafka 주소 (기본: 환경 변수 KAFKA_BOOTSTRAP 또는 localhost:9092)")
+    p.add_argument("--topic", default=os.environ.get("KAFKA_TOPIC", "wiki.edits"), help="Kafka 토픽")
     return p.parse_args(argv)
 
 

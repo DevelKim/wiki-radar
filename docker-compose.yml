@@ -1,0 +1,66 @@
+# wiki-radar 로컬 실행 환경: Kafka(KRaft 단일 노드) + PostgreSQL
+# - 실행: docker compose up -d
+# - 비밀번호는 .env 에서 읽음 (.env.example 복사 후 수정)
+# - Kafka 데이터는 컨테이너 안에만 있음 → docker compose down 하면 토픽 내용 삭제됨 (stop/start 는 유지)
+
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: wiki-radar-kafka
+    ports:
+      - "9092:9092"            # PC(호스트)의 Producer·Consumer 접속용
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      # HOST: PC에서 localhost:9092 로 접속 / INTERNAL: compose 안 다른 컨테이너가 kafka:19092 로 접속
+      KAFKA_LISTENERS: HOST://:9092,INTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://localhost:9092,INTERNAL://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"   # 토픽은 kafka-init 에서만 생성 (오타로 엉뚱한 토픽 생기는 것 방지)
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  # 토픽 생성 후 종료하는 일회성 컨테이너
+  kafka-init:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists
+        --topic wiki.edits --partitions 3 --replication-factor 1 &&
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --describe --topic wiki.edits
+    restart: "no"
+
+  postgres:
+    image: postgres:16
+    container_name: wiki-radar-postgres
+    ports:
+      - "${PG_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-wiki_radar}
+      POSTGRES_USER: ${POSTGRES_USER:-wiki}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env 파일에 POSTGRES_PASSWORD 를 설정해야 함}
+    volumes:
+      - pgdata:/var/lib/postgresql/data          # DB 데이터 유지 (down 해도 남음, down -v 하면 삭제)
+      - ./db/init:/docker-entrypoint-initdb.d:ro # 첫 실행 시 스키마 생성
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  pgdata:

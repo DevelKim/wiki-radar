@@ -1,0 +1,3 @@
+# Kafka 연동·DB 저장에만 필요 (파일 저장 모드 수집기는 표준 라이브러리만 사용)
+confluent-kafka==2.6.1
+psycopg[binary]==3.2.3

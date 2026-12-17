@@ -6,7 +6,6 @@ __pycache__/
 *.pyc
 tests/
 samples/
-tools/
 collector_bk/
 .env
 .venv/

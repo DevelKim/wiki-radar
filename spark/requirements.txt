@@ -1,0 +1,2 @@
+# Spark 배치 전용 (spark/Dockerfile 이 설치함). 수집기·Consumer 는 루트 requirements.txt 사용
+pyspark==4.2.1

@@ -1,4 +1,4 @@
-# wiki-radar 로컬 실행 환경: Kafka(KRaft 단일 노드) + PostgreSQL
+# wiki-radar 로컬 실행 환경: Kafka(KRaft 단일 노드) + PostgreSQL + Spark 배치(profile spark)
 # - 실행: docker compose up -d
 # - 비밀번호는 .env 에서 읽음 (.env.example 복사 후 수정)
 # - Kafka 데이터는 컨테이너 안에만 있음 → docker compose down 하면 토픽 내용 삭제됨 (stop/start 는 유지)
@@ -62,5 +62,26 @@ services:
       timeout: 5s
       retries: 12
 
+  # Spark 배치 (평소에는 안 뜸. docker compose run --rm spark <스크립트> 로 실행)
+  spark:
+    build: ./spark
+    image: wiki-radar-spark:4.2.1
+    profiles: ["spark"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # compose 안에서는 서비스 이름으로 접속 (.env 의 PG_HOST·PG_PORT 보다 우선함)
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-wiki_radar}
+      POSTGRES_USER: ${POSTGRES_USER:-wiki}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env 파일에 POSTGRES_PASSWORD 를 설정해야 함}
+      KAFKA_BOOTSTRAP: kafka:19092
+    volumes:
+      - .:/app                 # 코드·data/·logs/ 를 PC 프로젝트 폴더와 공유 → 결과 Parquet 가 PC 에 남음
+      - spark-ivy:/ivy         # JDBC·Kafka jar 캐시 (두 번째 실행부터 다시 안 받음)
+
 volumes:
   pgdata:
+  spark-ivy:

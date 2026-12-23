@@ -64,18 +64,18 @@ flowchart LR
     DB ==> T1["trending_edits.py<br/>급상승 문서 SQL"]
     S2["시간별 조회수 파일<br/>배치"] ==> E2["collect_pageviews.py<br/>수집기"]
     E2 ==> F2[("data/raw/pageviews<br/>JSONL.gz")]
+    A1["Airflow<br/>wiki_edits_daily<br/>날짜별 실행"] ==>|"처리 날짜 전달"| SP
 
     F2 -.->|"DB 적재"| DB
-    A1["Airflow<br/>매시 실행"] -.-> E2
-    A1 -.-> SP
+    A1 -.-> E2
     P1 -.-> V1["Streamlit<br/>대시보드"]
 
     classDef done fill:#d1fae5,stroke:#059669,stroke-width:2px,color:#064e3b
     classDef todo fill:#f8fafc,stroke:#94a3b8,stroke-dasharray:5 5,color:#64748b
-    class S1,S2,E1,E2,F1,F2,K1,C1,DB,SP,P1,T1 done
-    class A1,V1 todo
-    linkStyle 0,1,2,3,4,5,6,7,8,9 stroke:#059669,stroke-width:3px
-    linkStyle 10,11,12,13 stroke:#94a3b8
+    class S1,S2,E1,E2,F1,F2,K1,C1,DB,SP,P1,T1,A1 done
+    class V1 todo
+    linkStyle 0,1,2,3,4,5,6,7,8,9,10 stroke:#059669,stroke-width:3px
+    linkStyle 11,12,13 stroke:#94a3b8
 ```
 
 | 단계 | 기술 | 선택 이유 |
@@ -84,7 +84,7 @@ flowchart LR
 | 메시지 버퍼 | Kafka (KRaft 모드) | 수집과 저장을 분리해 DB가 멈춰도 이벤트가 쌓여 있고 다시 처리할 수 있음 |
 | 저장 | PostgreSQL | 무료이고 SQL이 익숙함. 받은 메시지 전부(`edits_received`)와 중복을 거른 결과(`edits`)를 함께 보관 |
 | 배치 집계 | Spark (PySpark, local 모드) | 스키마 지정·중복 제거·집계·날짜별 Parquet 저장을 한 작업으로 처리. 전 세계 위키로 넓혀 양이 늘어도 같은 코드로 확장 |
-| 일정 관리 (예정) | Airflow | 매시간 적재·집계 작업을 관리하고, 실패 시 재시도와 과거 구간 일괄 실행(백필)을 기본으로 제공 |
+| 일정 관리 | Airflow 3.4 | 처리 날짜를 실행마다 넘겨 주고, 날짜별 성공·실패·재시도·다시 실행(Clear)을 화면에서 관리. 지금은 Spark 집계만, 조회수 적재는 예정 |
 | 시각화 (예정) | Streamlit | Python만으로 대시보드를 만들고 무료로 공개할 수 있음 |
 | 실행 환경 | Docker Compose | Kafka · PostgreSQL · Spark 를 명령 한 번으로 실행하고 다른 사람도 그대로 재현 가능 |
 
@@ -102,8 +102,8 @@ flowchart LR
 - [x] 실시간 수집 (Producer → Kafka → Consumer → PostgreSQL), 다시 보낸 중복을 event_id 로 거름 — 2026-12-17
 - [x] 편집 급상승 문서 찾기 SQL 초안 — 2026-12-17
 - [x] Spark 배치: 중복 제거 → 문서별 1시간 집계 → Parquet — 2026-12-22 (입력 31,400 → 고유 26,246 → 7,611행, DB 집계와 불일치 0)
-- [ ] 조회수 DB 적재 (다운로드·필터·백필 로직은 수집기에 구현, DB 적재 남음)
-- [ ] Airflow 로 조회수 적재·Spark 집계를 매시간 실행
+- [x] Airflow 로 Spark 집계를 날짜별 실행 (실행 날짜 전달, 건수 점검, 빈 날짜 실패 처리) — 2026-12-22 (날짜 3개 성공·건수 일치, 12-15 다시 실행 결과 같음, 빈 날짜 실패)
+- [ ] 조회수 DB 적재 (다운로드·필터·백필 로직은 수집기에 구현, DB 적재 남음) → Airflow task 로 추가
 - [ ] 편집·조회수를 합친 급상승 점수와 Streamlit 대시보드
 
 ## 5. 실행 방법 (PC, Git Bash)
@@ -131,7 +131,11 @@ python tools/count_edits.py
 # 7) Spark 집계 (첫 실행 때 Spark 이미지 빌드·jar 다운로드로 몇 분 걸림)
 docker compose run --rm spark spark/jobs/edits_hourly.py --verify
 
-# 8) 편집 급상승 문서
+# 8) Airflow (첫 실행 때 이미지 빌드로 몇 분 걸림) → 브라우저 http://localhost:8080
+docker compose --profile airflow up -d airflow
+docker compose exec airflow airflow dags trigger wiki_edits_daily --logical-date 2026-12-15T00:00:00+00:00 --run-id manual__2026-12-15
+
+# 9) 편집 급상승 문서
 python tools/trending_edits.py
 ```
 
@@ -144,6 +148,7 @@ python tools/trending_edits.py
 - 테스트
     - `python -m unittest discover -s tests -v` (Kafka·DB 없이 실행. pyspark 가 없으면 Spark 테스트는 건너뜀)
     - `docker compose run --rm spark -m unittest tests.test_spark_edits_hourly -v` (Spark 테스트)
+    - `docker compose exec airflow python -m unittest tests.test_airflow_dag -v` (DAG 구조 테스트까지 실행, 컨테이너 안 `/opt/wiki-radar` 에서)
     - `WIKI_RADAR_IT=1 python -m unittest tests.test_kafka_pipeline -v` (실행 중인 Kafka·DB 필요, 임시 토픽·스키마를 만들고 지움)
 
 ## 6. 구성 요소
@@ -222,8 +227,9 @@ docker compose run --rm spark spark/jobs/show_edits_hourly.py --top 5
 | 입력 (기본) | PostgreSQL `edits_received` (Consumer 가 받은 메시지 전부, 다시 보낸 중복 포함). JDBC |
 | 입력 (`--source kafka`) | Kafka `wiki.edits` 토픽 처음~끝 offset (배치), `spark-sql-kafka-0-10` 패키지 |
 | 출력 | `data/curated/edits_hourly/event_date=YYYY-MM-DD/*.parquet` (event_time UTC 날짜 기준 폴더) |
-| 규칙 위반 행 | `data/curated/edits_hourly_rejected/` (이유·Kafka 위치·원본 행, 마지막 실행 결과만 남김) |
-| 건수 기록 | 화면에 Markdown 표 출력 + `logs/spark_edits_hourly_report.json` |
+| 규칙 위반 행 | `data/curated/edits_hourly_rejected/range=<시작>_<끝>/` (이유·Kafka 위치·원본 행. 처리 범위별 폴더, 같은 범위를 다시 돌리면 그 폴더만 교체) |
+| 건수 기록 | 화면에 Markdown 표 출력 + `logs/spark_edits_hourly_report.json` (Airflow 실행은 `logs/spark_reports/edits_hourly_<날짜>.json`) |
+| 입력 0건 | `--fail-if-empty` 를 주면 아무것도 쓰지 않고 종료 코드 3 (Airflow 에서 사용) |
 | 중복 제거 | `event_id`(원본 `meta.id`) 기준 1건, Kafka 에 먼저 들어온(partition, offset 순) 행을 남김 |
 | 다시 실행 | `mode=overwrite` + `partitionOverwriteMode=dynamic` → 이번 입력에 있는 날짜 폴더만 통째로 교체 |
 | 시간대 | `spark.sql.session.timeZone=UTC` |
@@ -258,7 +264,52 @@ docker compose run --rm spark spark/jobs/show_edits_hourly.py --top 5
 - 집계 단위를 문서 × 1시간으로 한 이유: 시간별 조회수 파일과 같은 단위라 조회수 적재 후 그대로 합칠 수 있고, 급상승 점수(24시간·48시간 비교)도 이 표를 더해서 계산 가능
 - 실행 기록·건수 표: [docs/spark-edits-hourly.md](docs/spark-edits-hourly.md)
 
-### 6.4 편집 급상승 문서 찾기 (초안)
+### 6.4 Airflow 날짜별 실행 (wiki_edits_daily)
+
+- **DAG 이름**: `wiki_edits_daily` (`airflow/dags/wiki_edits_daily.py`, 함수는 `airflow/dags/edits_daily_lib.py`)
+- **task 순서**: `count_source` → `spark_edits_hourly` → `check_counts`
+
+| task | 하는 일 | 실패 조건 |
+|---|---|---|
+| count_source | DB 에서 그 날짜 원본 건수를 직접 셈 (`edits_received` 전체, `edits` 고유) | DB 접속 오류 (재시도) |
+| spark_edits_hourly | `spark/jobs/edits_hourly.py --start-date D --end-date D --fail-if-empty --verify` 실행 | 입력 0건 (재시도 안 함), 그 밖의 Spark 오류 (재시도) |
+| check_counts | Spark 건수와 원본 건수 대조: 입력 = DB 전체, 중복 제거 후 = DB 고유, 중복 제거 후 ≤ 입력, 집계 행 > 0, 저장 행 = 집계 행, DB 집계와 불일치 0 | 하나라도 어긋나면 실패 (재시도 안 함) |
+
+- **날짜 전달**: Airflow 실행 날짜(logical date) → `count_source`·`spark_edits_hourly` 가 UTC 날짜로 바꿈 → Spark 의 `--start-date`·`--end-date` 에 같은 값 → Spark 가 `event_time` 이 그 날짜(UTC 00:00 ~ 24:00)인 이벤트만 읽고 `event_date=D` 폴더만 다시 씀
+    - 코드에 날짜를 적지 않음. 날짜 없이 실행되면 바로 실패
+    - **시간대: UTC**. 저장 시각·폴더 이름이 모두 UTC 라 맞춤. 한국 날짜(KST) 하루는 UTC 두 날짜에 걸침
+    - 화면에서 Trigger 할 때 logical date 를 **UTC 00:00** 으로 넣어야 함. KST 00:00 으로 넣으면 UTC 로는 전날 15:00 → 전날이 처리됨 (task 로그 첫 줄 `logical_date=… → 처리 날짜(UTC)=…` 로 확인)
+- **실행 방식**: `schedule=None` → 날짜를 지정해 수동 실행 (Airflow 버전마다 정기 실행 때 넘겨 주는 날짜 기준이 달라 이번에는 수동 실행으로 고정)
+- **다시 실행**: 화면에서 그 날짜 실행을 Clear → 같은 날짜로 다시 돌고 그 날짜 폴더만 교체, 다른 날짜는 그대로
+- **데이터 없는 날짜**: 건너뜀(skipped)이 아니라 **실패**로 처리
+    - 이유: 편집은 하루도 빠짐없이 생기므로 0건이면 수집기·Consumer 중단이나 날짜 지정 오류임 → 실행 전체를 빨간색으로 보여 바로 알아채도록 함
+    - 결과 폴더를 만들거나 바꾸지 않음 → 예전에 처리한 결과가 있으면 그대로 남음
+- **재시도**: 2회, 1분 간격. 입력 0건·건수 불일치는 다시 돌려도 같으므로 재시도 없이 바로 실패
+- **실행 환경**: compose 의 `airflow` 서비스 (profile `airflow`)
+    - `airflow standalone` (웹 화면·scheduler·dag-processor·triggerer 를 컨테이너 하나에서 실행, LocalExecutor)
+    - 메타데이터 DB: 같은 PostgreSQL 안의 별도 DB `airflow` (시작할 때 없으면 만듦). 접속 주소는 `airflow/metadata_db.py` 가 환경 변수로 만들어 비밀번호를 설정 파일에 적지 않음
+    - Spark 는 Airflow 컨테이너 안에서 local 모드로 실행 (이미지에 Java 17·PySpark 4.2.1 포함, `airflow/Dockerfile`)
+    - spark·airflow 컨테이너 모두 uid 50000 으로 실행 → 같은 `data/`·`logs/` 폴더에 번갈아 써도 권한 문제 없음 (한쪽이 root 로 만든 폴더에 다른 쪽이 못 쓰는 문제를 겪고 통일함, [기록](docs/airflow-runs.md#3-pc-첫-실행-실패와-조치-2026-12-22))
+    - 웹 화면은 로그인 없이 관리자 권한(로컬 개발용) → `127.0.0.1:8080` 으로만 열어 다른 PC 에서 접속 불가
+
+```bash
+# 시작·중지
+docker compose --profile airflow up -d airflow
+docker compose logs -f airflow                 # "Airflow is ready" 확인 후 http://localhost:8080
+docker compose stop airflow
+
+# 날짜를 지정해 실행 (화면의 Trigger 에서 Logical date 를 UTC 00:00 으로 넣어도 같음)
+docker compose exec airflow airflow dags trigger wiki_edits_daily --logical-date 2026-12-15T00:00:00+00:00 --run-id manual__2026-12-15
+
+# 결과 확인
+docker compose exec airflow airflow dags list-runs wiki_edits_daily
+docker compose exec airflow airflow tasks states-for-dag-run wiki_edits_daily manual__2026-12-15
+python tools/curated_status.py                 # 날짜별 건수·Parquet 파일 ID·쓴 시각
+```
+
+- 실행 기록·건수 표: [docs/airflow-runs.md](docs/airflow-runs.md)
+
+### 6.5 편집 급상승 문서 찾기 (초안)
 
 - 도구: `tools/trending_edits.py` (조회만 함, DB 변경 없음)
 - 방법: 최근 24시간 편집 수를 직전 48시간 평소 편집 수와 비교해 점수를 매김
@@ -298,6 +349,7 @@ python tools/trending_edits.py --min-score -99 --min-net-ratio 0 # 점수·되�
 
 - [ ] Consumer 를 실행 중에 멈췄다 다시 켜서 이어받는지 확인 (지금은 종료 후 재실행만 확인)
 - [ ] 밀린 이벤트를 실시간까지 따라잡을 때까지 장시간 실행, 따라잡는 데 걸린 시간과 분당 처리량 기록
+- [ ] Airflow 정기 실행: 매일 지난 날짜를 처리하고, 늦게 들어오는 이벤트를 위해 최근 며칠을 다시 처리 (며칠로 할지는 `ingested_at - event_time` 분포를 재 보고 정함)
 - [ ] 급상승 SQL 을 Spark 집계 결과(edits_hourly) 기준으로 옮김
 - [ ] (여유가 되면) 전 세계 위키백과로 확장
     - 이유: 한국어만으로는 양이 적다는 피드백. 1분 실측(2026-12-16 02:40 UTC): 전체 스트림 2,132건, 위키백과 본문·봇 제외 107건(18개 언어), kowiki 0건

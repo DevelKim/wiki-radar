@@ -1,0 +1,2 @@
+# Airflow 이미지에 추가로 설치 (airflow/Dockerfile 이 사용). 버전은 spark/requirements.txt 와 같게 유지
+pyspark==4.2.1

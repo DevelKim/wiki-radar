@@ -16,6 +16,8 @@
         - 수집 시각이 아니라 이벤트 시각으로 나눔 → 다시 보낸 이벤트도 같은 폴더·같은 키로 모여 중복 제거됨
 - 시각은 모두 UTC (spark.sql.session.timeZone=UTC)
 - 처리 날짜 범위: --start-date / --end-date (UTC 날짜, 둘 다 포함). 없으면 전체
+    - Airflow DAG(airflow/dags/wiki_edits_daily.py)가 실행 날짜(logical date)를 두 옵션에 같은 값으로 넘김
+- 입력 0건이면 --fail-if-empty 일 때 아무것도 쓰지 않고 종료 코드 3 으로 끝냄 (Airflow task 실패로 표시)
 - 접속 정보는 .env 또는 환경 변수 (코드에 비밀번호 없음, 로그에 비밀번호 안 찍음)
 
 실행 예 (Docker Compose, 프로젝트 폴더에서):
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 import time
@@ -47,6 +50,14 @@ from pyspark.sql.types import (  # noqa: E402
 SPARK_VERSION = "4.2.1"
 POSTGRES_JDBC = "org.postgresql:postgresql:42.7.4"
 KAFKA_PACKAGE = f"org.apache.spark:spark-sql-kafka-0-10_2.13:{SPARK_VERSION}"
+
+EXIT_EMPTY_INPUT = 3   # 입력 0건 (Airflow 쪽에서 재시도하지 않고 바로 실패 처리하는 데 사용)
+
+log = logging.getLogger("edits_hourly")
+
+
+class EmptyInput(Exception):
+    """처리 범위에 입력이 없음"""
 
 CHANGE_TYPES = ["edit", "new", "log", "categorize"]
 
@@ -223,10 +234,18 @@ def aggregate_hourly(events: DataFrame) -> DataFrame:
 # ---------------------------------------------------------------------------
 # 저장·건수·검증
 # ---------------------------------------------------------------------------
+def range_label(start: date | None, end: date | None) -> str:
+    """규칙 위반 행 폴더 이름. 예: range=2026-12-15_2026-12-15, 날짜 지정 없으면 range=all"""
+    if not start and not end:
+        return "range=all"
+    return f"range={start.isoformat() if start else 'min'}_{end.isoformat() if end else 'max'}"
+
+
 def write_outputs(agg: DataFrame, rejected: DataFrame, out_dir: str, rejected_dir: str) -> None:
+    """rejected_dir 은 처리 범위별 폴더(range_label) 까지 포함한 경로"""
     # 집계: 날짜 폴더 단위 동적 덮어쓰기 (집계 행 수가 작아 날짜마다 파일 1개로 모음)
     (agg.repartition("event_date").write.mode("overwrite").partitionBy("event_date").parquet(out_dir))
-    # 규칙 위반 행: 이번 실행 결과로 통째로 교체
+    # 규칙 위반 행: 같은 처리 범위 폴더만 교체 (날짜별 실행이 서로의 결과를 지우지 않음)
     (rejected.withColumn("raw_row", F.coalesce(F.col("raw_value"), F.to_json(F.struct(*COLUMNS))))
      .select("reject_reason", "kafka_partition", "kafka_offset", "raw_row")
      .coalesce(1).write.mode("overwrite").parquet(rejected_dir))
@@ -323,16 +342,24 @@ def run(args, spark: SparkSession | None = None) -> dict:
             "range": [args.start_date.isoformat() if args.start_date else None,
                       args.end_date.isoformat() if args.end_date else None],
             "input": raw.count(),
+        }
+        if counts["input"] == 0 and args.fail_if_empty:
+            # 아무것도 쓰지 않음 → 기존 결과 폴더 그대로 유지
+            raise EmptyInput(
+                f"입력 0건: {args.source} 의 event_time(UTC) {range_text(args.start_date, args.end_date)} 범위에 이벤트 없음. "
+                "확인할 것: 수집기·Consumer 가 그 시간대에 돌았는지, 날짜(UTC 기준)를 잘못 넘기지 않았는지")
+        counts.update({
             "rejected": rejected.count(),
             "valid": valid.count(),
             "deduped": deduped.count(),
             "agg_input": deduped.where((F.col("namespace") == 0) & F.col("change_type").isin("edit", "new")).count(),
             "agg_rows": agg.count(),
-        }
+        })
         counts["agg_edits_sum"] = int(agg.agg(F.coalesce(F.sum("edits"), F.lit(0))).first()[0])
         counts["dates"] = sorted(r[0] for r in agg.select("event_date").distinct().collect())
 
-        write_outputs(agg, rejected, args.out_dir, args.rejected_dir)
+        rejected_path = f"{args.rejected_dir.rstrip('/')}/{range_label(args.start_date, args.end_date)}"
+        write_outputs(agg, rejected, args.out_dir, rejected_path)
         back = read_back(spark, args.out_dir, counts["dates"])
         counts["stored_rows"] = back.count() if back is not None else 0
         if args.verify and back is not None:
@@ -351,6 +378,10 @@ def run(args, spark: SparkSession | None = None) -> dict:
             spark.stop()
 
 
+def range_text(start: date | None, end: date | None) -> str:
+    return f"{start.isoformat() if start else '처음'} ~ {end.isoformat() if end else '끝'}"
+
+
 def parse_date(s: str) -> date:
     return date.fromisoformat(s)
 
@@ -364,6 +395,8 @@ def parse_args(argv=None):
     p.add_argument("--rejected-dir", default="data/curated/edits_hourly_rejected", help="규칙 위반 행 Parquet 폴더")
     p.add_argument("--report", default="logs/spark_edits_hourly_report.json", help="건수 기록 JSON (빈 값이면 안 씀)")
     p.add_argument("--verify", action="store_true", help="DB edits 테이블 SQL 집계와 전체 비교")
+    p.add_argument("--fail-if-empty", action="store_true",
+                   help=f"입력 0건이면 아무것도 쓰지 않고 종료 코드 {EXIT_EMPTY_INPUT} 으로 끝냄 (Airflow 에서 사용)")
     p.add_argument("--env-file", default=".env", help="접속 정보 파일 (기본 .env)")
     p.add_argument("--bootstrap", help="Kafka 주소 (기본: KAFKA_BOOTSTRAP 또는 localhost:9092)")
     p.add_argument("--topic", help="Kafka 토픽 (기본: KAFKA_TOPIC 또는 wiki.edits)")
@@ -377,5 +410,17 @@ def parse_args(argv=None):
     return a
 
 
+def main(argv=None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    args = parse_args(argv)
+    log.info("처리 시작: source=%s 범위(UTC)=%s", args.source, range_text(args.start_date, args.end_date))
+    try:
+        run(args)
+    except EmptyInput as e:
+        log.error("%s", e)
+        return EXIT_EMPTY_INPUT
+    return 0
+
+
 if __name__ == "__main__":
-    run(parse_args())
+    sys.exit(main())

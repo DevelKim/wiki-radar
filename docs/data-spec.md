@@ -343,6 +343,27 @@ dumps.wikimedia.org (1시간 gzip 파일, 전 세계 약 400만 줄)
 
 ---
 
+### DB 적재 (`pageviews_hourly`, 2026-12-22 추가)
+
+- 코드: `loader/load_pageviews.py`, Airflow DAG `wiki_pageviews_daily`, 테이블 정의 `db/init/002_pageviews.sql`
+- 변환: 원본 줄(도메인 × 문서) → 문서별로 데스크톱(`ko`)·모바일 웹(`ko.m`) 조회수를 합쳐 1행
+- 적재 기준: 합계 조회수 **2 이상**인 문서만 (`--min-views`, 기본 2). 행이 없으면 그 시간 조회수 0 또는 1
+    - 2026-12-15 실측: 문서 × 1시간 797,880개 중 조회수 1 이 76% → 전부 넣으면 하루 약 270MB(인덱스 포함), 기준 적용 시 192,847행·약 34MB
+    - 걸러진 조회수(하루 약 42%)는 대부분 많은 문서에 1회씩 흩어진 값이라 급상승 판단에 영향 작음
+    - 걸러진 문서 수·조회수는 `pageviews_load_log` 에 시간마다 남김 → 원본 합계와 대조 가능, 기준을 바꾸면 원본 파일로 다시 적재
+
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| hour_start | timestamptz | 1시간 구간 시작 (UTC) = 파일 시각 − 1시간. 편집 집계와 같은 기준 |
+| wiki | text | `kowiki` |
+| page_key | text | 제목 공백 → `_` (편집 데이터 page_key 와 같은 형식) |
+| views_desktop / views_mobile | integer | `ko` / `ko.m` 조회수 |
+| views | integer | 합계 |
+
+- 키: `PRIMARY KEY (hour_start, wiki, page_key)`, 문서별 시간 흐름 조회용 인덱스 `(wiki, page_key, hour_start)`
+- 다시 적재: 시간 단위로 삭제 후 다시 넣음 (한 트랜잭션) → 같은 날짜를 여러 번 적재해도 행 수 그대로
+- 적재 기록 `pageviews_load_log`: 시간마다 원본 줄 수, 전체 문서 수·조회수, 적재 문서 수·조회수, 적재 기준
+
 # 공통
 
 ## 9. 출처 · 보안 · 보관
@@ -383,6 +404,7 @@ dumps.wikimedia.org (1시간 gzip 파일, 전 세계 약 400만 줄)
 | `data/raw/edits/` | 90일 | 약 8MB | 급상승 탐지는 최근 데이터 위주. DB 적재 후에는 재처리용 백업 |
 | `data/raw/pageviews/` | 90일 | 약 12MB | 위와 같음. 원본 파일은 위키미디어에서 다시 받을 수 있음 |
 | `data/rejected/` | 30일 | 지금까지 0건 | 품질 규칙 점검 용도 |
+| DB `pageviews_hourly` | 90일 (안) | 약 34MB (2026-12-15 실측, 인덱스 포함) | 90일 약 3GB. 삭제는 시간 범위 DELETE 후 VACUUM (미구현) |
 | `logs/` | 30일 | 작음 | 실행 기록 확인 용도 |
 
 - 90일 보관 시 raw 합계 약 1.8GB (추정)

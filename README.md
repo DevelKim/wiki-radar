@@ -65,17 +65,19 @@ flowchart LR
     S2["시간별 조회수 파일<br/>배치"] ==> E2["collect_pageviews.py<br/>수집기"]
     E2 ==> F2[("data/raw/pageviews<br/>JSONL.gz")]
     A1["Airflow<br/>wiki_edits_daily<br/>날짜별 실행"] ==>|"처리 날짜 전달"| SP
+    A2["Airflow<br/>wiki_pageviews_daily<br/>날짜별 실행"] ==>|"24시간 받기"| E2
+    F2 ==>|"load_pageviews.py"| PV[("PostgreSQL<br/>pageviews_hourly")]
+    A2 ==>|"적재"| PV
 
-    F2 -.->|"DB 적재"| DB
-    A1 -.-> E2
+    PV -.->|"편집 집계와 합치기"| V1
     P1 -.-> V1["Streamlit<br/>대시보드"]
 
     classDef done fill:#d1fae5,stroke:#059669,stroke-width:2px,color:#064e3b
     classDef todo fill:#f8fafc,stroke:#94a3b8,stroke-dasharray:5 5,color:#64748b
-    class S1,S2,E1,E2,F1,F2,K1,C1,DB,SP,P1,T1,A1 done
+    class S1,S2,E1,E2,F1,F2,K1,C1,DB,SP,P1,T1,A1,A2,PV done
     class V1 todo
-    linkStyle 0,1,2,3,4,5,6,7,8,9,10 stroke:#059669,stroke-width:3px
-    linkStyle 11,12,13 stroke:#94a3b8
+    linkStyle 0,1,2,3,4,5,6,7,8,9,10,11,12,13 stroke:#059669,stroke-width:3px
+    linkStyle 14,15 stroke:#94a3b8
 ```
 
 | 단계 | 기술 | 선택 이유 |
@@ -84,7 +86,7 @@ flowchart LR
 | 메시지 버퍼 | Kafka (KRaft 모드) | 수집과 저장을 분리해 DB가 멈춰도 이벤트가 쌓여 있고 다시 처리할 수 있음 |
 | 저장 | PostgreSQL | 무료이고 SQL이 익숙함. 받은 메시지 전부(`edits_received`)와 중복을 거른 결과(`edits`)를 함께 보관 |
 | 배치 집계 | Spark (PySpark, local 모드) | 스키마 지정·중복 제거·집계·날짜별 Parquet 저장을 한 작업으로 처리. 전 세계 위키로 넓혀 양이 늘어도 같은 코드로 확장 |
-| 일정 관리 | Airflow 3.4 | 처리 날짜를 실행마다 넘겨 주고, 날짜별 성공·실패·재시도·다시 실행(Clear)을 화면에서 관리. 지금은 Spark 집계만, 조회수 적재는 예정 |
+| 일정 관리 | Airflow 3.4 | 처리 날짜를 실행마다 넘겨 주고, 날짜별 성공·실패·재시도·다시 실행(Clear)을 화면에서 관리. 편집 집계(Spark)·조회수 적재 DAG 2개 |
 | 시각화 (예정) | Streamlit | Python만으로 대시보드를 만들고 무료로 공개할 수 있음 |
 | 실행 환경 | Docker Compose | Kafka · PostgreSQL · Spark 를 명령 한 번으로 실행하고 다른 사람도 그대로 재현 가능 |
 
@@ -103,7 +105,8 @@ flowchart LR
 - [x] 편집 급상승 문서 찾기 SQL 초안 — 2026-12-17
 - [x] Spark 배치: 중복 제거 → 문서별 1시간 집계 → Parquet — 2026-12-22 (입력 31,400 → 고유 26,246 → 7,611행, DB 집계와 불일치 0)
 - [x] Airflow 로 Spark 집계를 날짜별 실행 (실행 날짜 전달, 건수 점검, 빈 날짜 실패 처리) — 2026-12-22 (날짜 3개 성공·건수 일치, 12-15 다시 실행 결과 같음, 빈 날짜 실패)
-- [ ] 조회수 DB 적재 (다운로드·필터·백필 로직은 수집기에 구현, DB 적재 남음) → Airflow task 로 추가
+- [x] 조회수 DB 적재: Airflow 로 날짜별 24시간 받기 → PostgreSQL 적재 → 건수 점검 — 2026-12-23 (PC 실행 완료)
+- [ ] 편집 집계와 조회수를 문서 × 1시간으로 합치기
 - [ ] 편집·조회수를 합친 급상승 점수와 Streamlit 대시보드
 
 ## 5. 실행 방법 (PC, Git Bash)
@@ -135,7 +138,10 @@ docker compose run --rm spark spark/jobs/edits_hourly.py --verify
 docker compose --profile airflow up -d airflow
 docker compose exec airflow airflow dags trigger wiki_edits_daily --logical-date 2026-12-15T00:00:00+00:00 --run-id manual__2026-12-15
 
-# 9) 편집 급상승 문서
+# 9) 조회수 하루치 적재 (Airflow, 파일 24개 받는 데 몇 분 걸림)
+docker compose exec airflow airflow dags trigger wiki_pageviews_daily --logical-date 2026-12-15T00:00:00+00:00 --run-id manual__2026-12-15
+
+# 10) 편집 급상승 문서
 python tools/trending_edits.py
 ```
 
@@ -148,7 +154,7 @@ python tools/trending_edits.py
 - 테스트
     - `python -m unittest discover -s tests -v` (Kafka·DB 없이 실행. pyspark 가 없으면 Spark 테스트는 건너뜀)
     - `docker compose run --rm spark -m unittest tests.test_spark_edits_hourly -v` (Spark 테스트)
-    - `docker compose exec airflow python -m unittest tests.test_airflow_dag -v` (DAG 구조 테스트까지 실행, 컨테이너 안 `/opt/wiki-radar` 에서)
+    - `docker compose exec airflow python -m unittest tests.test_airflow_dag tests.test_load_pageviews -v` (DAG 구조 테스트까지 실행, 컨테이너 안 `/opt/wiki-radar` 에서)
     - `WIKI_RADAR_IT=1 python -m unittest tests.test_kafka_pipeline -v` (실행 중인 Kafka·DB 필요, 임시 토픽·스키마를 만들고 지움)
 
 ## 6. 구성 요소
@@ -309,7 +315,34 @@ python tools/curated_status.py                 # 날짜별 건수·Parquet 파�
 
 - 실행 기록·건수 표: [docs/airflow-runs.md](docs/airflow-runs.md)
 
-### 6.5 편집 급상승 문서 찾기 (초안)
+### 6.5 조회수 적재 (wiki_pageviews_daily)
+
+- **적재가 세는 것: 한국어 위키백과 문서별로 1시간(UTC) 동안의 조회수 (데스크톱 + 모바일 웹), 합계 2 이상인 문서만**
+- 코드: `loader/load_pageviews.py` (받기·적재·점검), DAG `airflow/dags/wiki_pageviews_daily.py`, 테이블 `db/init/002_pageviews.sql`
+- **task 순서**: `fetch_pageviews` → `load_pageviews` → `check_pageviews`
+
+| task | 하는 일 | 실패 조건 |
+|---|---|---|
+| fetch_pageviews | 처리 날짜 24시간의 원본 파일을 `data/raw/pageviews/` 에 확보 (없는 시간만 받음, 수집기 코드 재사용) | 아직 공개 안 된 시간이 있음 (재시도 안 함), 네트워크 오류 (재시도) |
+| load_pageviews | 시간마다 한 트랜잭션으로 그 시간 행 삭제 → COPY 로 다시 넣기 → 적재 기록 갱신 | DB 오류 (재시도) |
+| check_pageviews | 24시간 모두 있음, 시간마다 행 > 0, DB 행 수·조회수 = 원본 파일에서 센 값 | 하나라도 어긋남 (재시도 안 함) |
+
+- **날짜 전달**: `wiki_edits_daily` 와 같음. logical date 의 UTC 날짜 D → hour_start D 00:00 ~ 23:00 (파일 이름 기준 D 01시 ~ D+1 00시)
+- **공개 전 날짜**: 조회수 파일은 2~3시간 늦게 공개됨 → 오늘 날짜처럼 다 나오지 않은 날짜는 실패로 처리하고 공개 안 된 파일 이름을 로그에 남김. 공개 후 Clear 로 다시 실행
+- **다시 실행**: 시간 단위로 지우고 다시 넣어 행이 늘지 않음. 받은 원본 파일은 다시 받지 않음
+- **적재 기준 (조회수 2 이상)**: 조회수 1 인 문서가 행의 76% → 전부 넣으면 하루 약 270MB, 기준 적용 시 약 34MB. 걸러진 수는 `pageviews_load_log` 에 남기고 원본 파일은 보관 → 기준을 바꿔 다시 적재 가능
+- 테이블
+
+| 테이블 | 키 | 내용 |
+|---|---|---|
+| `pageviews_hourly` | (hour_start, wiki, page_key) | 문서별 1시간 조회수 (`views_desktop`, `views_mobile`, `views`) |
+| `pageviews_load_log` | hour_start | 시간마다 원본 줄 수, 전체·적재 문서 수와 조회수, 적재 기준 |
+
+- 이미 쓰던 DB 에도 적재 전에 `002_pageviews.sql` 을 실행해 테이블을 만듦 (`IF NOT EXISTS`, 되돌리기: `DROP TABLE pageviews_hourly, pageviews_load_log`)
+- Airflow 없이 실행: `python loader/load_pageviews.py --date 2026-12-15` (PC 가상환경, `.env` 사용)
+- 실행 기록·건수 표: [docs/pageviews-runs.md](docs/pageviews-runs.md), 필드 정의: [docs/data-spec.md](docs/data-spec.md)
+
+### 6.6 편집 급상승 문서 찾기 (초안)
 
 - 도구: `tools/trending_edits.py` (조회만 함, DB 변경 없음)
 - 방법: 최근 24시간 편집 수를 직전 48시간 평소 편집 수와 비교해 점수를 매김
@@ -338,7 +371,7 @@ python tools/trending_edits.py --min-score -99 --min-net-ratio 0 # 점수·되�
 - 한계
     - 로그인하지 않은 편집자는 IP 마다 해시가 달라, 한 사람이 IP 를 바꾸면 편집자 수가 부풀려짐
     - 되돌림은 길이 변화로만 추정함 (같은 길이로 되돌리면 못 잡고, 우연히 길이가 같아지면 되돌림으로 셈). 편집 요약의 "되돌림" 여부를 수집 단계에서 참/거짓 값으로만 남기면 더 정확해짐 (편집 요약 원문은 저장하지 않음)
-    - 편집은 빠른 신호, 관심도는 조회수가 더 정확함 → 조회수 DB 적재 후 두 신호를 합칠 계획
+    - 편집은 빠른 신호, 관심도는 조회수가 더 정확함 → 조회수(`pageviews_hourly`)와 합칠 계획
 
 ## 7. 고려 사항과 앞으로 할 일
 
